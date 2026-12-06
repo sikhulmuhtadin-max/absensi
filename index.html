@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Absen Face ID Pribadi</title>
+  <script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 520px; margin: 24px auto; padding: 16px; background: #f5f7fb; color: #1e293b; }
+    .card { background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 2px 10px rgba(0,0,0,0.06); margin-bottom: 14px; }
+    video { width: 100%; border-radius: 10px; background: #0f172a; aspect-ratio: 4/3; object-fit: cover; }
+    input { width: 100%; padding: 10px; margin: 8px 0 12px; border: 1px solid #cbd5e1; border-radius: 8px; box-sizing: border-box; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    button { padding: 12px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: #2563eb; color: #fff; width: 100%; }
+    .btn-in { background: #16a34a; color: #fff; }
+    .btn-out { background: #dc2626; color: #fff; }
+    .btn-ot-start { background: #d97706; color: #fff; }
+    .btn-ot-end { background: #7c3aed; color: #fff; }
+    .status { font-weight: bold; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Absensi Face ID Pribadi</h2>
+    <label for="gasUrl">URL Web App Google Apps Script</label>
+    <input id="gasUrl" type="text" placeholder="https://script.google.com/macros/s/.../exec" />
+    <video id="video" autoplay muted playsinline></video>
+    <div id="faceStatus" class="status">Memuat model wajah...</div>
+    <div style="margin-top: 10px;">
+      <button id="btnEnroll" class="btn-primary" disabled>Daftar / Perbarui Wajah Saya</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Catat Kehadiran</h3>
+    <div class="grid">
+      <button id="btnBerangkat" class="btn-in" disabled>Absen Berangkat</button>
+      <button id="btnPulang" class="btn-out" disabled>Absen Pulang</button>
+      <button id="btnMulaiLembur" class="btn-ot-start" disabled>Mulai Lembur</button>
+      <button id="btnSelesaiLembur" class="btn-ot-end" disabled>Selesai Lembur</button>
+    </div>
+    <div id="logStatus" class="status">Menunggu verifikasi wajah...</div>
+  </div>
+
+  <script>
+    const MODEL_URL = "https://justadudewhohacks.github.io/face-api.js/models";
+    const STORAGE_FACE_KEY = "personal_face_descriptor_v1";
+    const STORAGE_URL_KEY = "personal_gas_url_v1";
+
+    const video = document.getElementById("video");
+    const gasInput = document.getElementById("gasUrl");
+    const faceStatus = document.getElementById("faceStatus");
+    const logStatus = document.getElementById("logStatus");
+
+    const btnEnroll = document.getElementById("btnEnroll");
+    const btnBerangkat = document.getElementById("btnBerangkat");
+    const btnPulang = document.getElementById("btnPulang");
+    const btnMulaiLembur = document.getElementById("btnMulaiLembur");
+    const btnSelesaiLembur = document.getElementById("btnSelesaiLembur");
+
+    let labeledMatcher = null;
+    let isVerified = false;
+
+    gasInput.value = localStorage.getItem(STORAGE_URL_KEY) || "";
+    gasInput.addEventListener("change", () => {
+      localStorage.setItem(STORAGE_URL_KEY, gasInput.value.trim());
+    });
+
+    function loadSavedFace() {
+      const raw = localStorage.getItem(STORAGE_FACE_KEY);
+      if (!raw) return null;
+      const arr = new Float32Array(JSON.parse(raw));
+      return new faceapi.FaceMatcher(
+        [new faceapi.LabeledFaceDescriptors("Pemilik", [arr])],
+        0.55
+      );
+    }
+
+    function setActionButtons(enabled) {
+      btnBerangkat.disabled = !enabled;
+      btnPulang.disabled = !enabled;
+      btnMulaiLembur.disabled = !enabled;
+      btnSelesaiLembur.disabled = !enabled;
+    }
+
+    async function init() {
+      await Promise.all([
+        faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+        faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+        faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+      ]);
+
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+      video.srcObject = stream;
+
+      labeledMatcher = loadSavedFace();
+      btnEnroll.disabled = false;
+      faceStatus.textContent = labeledMatcher
+        ? "Kamera aktif. Arahkan wajah ke kamera untuk verifikasi..."
+        : "Belum ada wajah terdaftar. Klik 'Daftar / Perbarui Wajah Saya'.";
+
+      setInterval(detectLoop, 1200);
+    }
+
+    async function detectLoop() {
+      if (video.readyState < 2) return;
+      const detection = await faceapi
+        .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions())
+        .withFaceLandmarks()
+        .withFaceDescriptor();
+
+      if (!detection) {
+        isVerified = false;
+        setActionButtons(false);
+        if (labeledMatcher) faceStatus.textContent = "Wajah tidak terdeteksi.";
+        return;
+      }
+
+      if (!labeledMatcher) {
+        faceStatus.textContent = "Wajah terdeteksi. Klik 'Daftar / Perbarui Wajah Saya'.";
+        return;
+      }
+
+      const match = labeledMatcher.findBestMatch(detection.descriptor);
+      if (match.label === "Pemilik") {
+        isVerified = true;
+        setActionButtons(true);
+        faceStatus.textContent = "Terverifikasi sebagai Pemilik (jarak: " + match.distance.toFixed(2) + ")";
+      } else {
+        isVerified = false;
+        setActionButtons(false);
+        faceStatus.textContent = "Wajah tidak cocok (jarak: " + match.distance.toFixed(2) + ")";
+      }
+    }
+
+    btnEnroll.addEventListener("click", async () => {
+      const detection = await faceapi
+        .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions())
+        .withFaceLandmarks()
+        .withFaceDescriptor();
+
+      if (!detection) {
+        alert("Wajah tidak terlihat jelas. Coba pencahayaan lebih terang.");
+        return;
+      }
+
+      localStorage.setItem(STORAGE_FACE_KEY, JSON.stringify(Array.from(detection.descriptor)));
+      labeledMatcher = loadSavedFace();
+      alert("Wajah berhasil disimpan di perangkat ini!");
+    });
+
+    async function kirimAbsen(tipe) {
+      if (!isVerified) {
+        alert("Verifikasi wajah belum berhasil.");
+        return;
+      }
+      const url = gasInput.value.trim();
+      if (!url) {
+        alert("Masukkan URL Web App Google Apps Script terlebih dahulu.");
+        return;
+      }
+
+      logStatus.textContent = "Mengirim data " + tipe + "...";
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ tipe })
+        });
+        const data = await res.json();
+        logStatus.textContent = data.message || "Selesai.";
+      } catch (err) {
+        logStatus.textContent = "Gagal mengirim: " + err.message;
+      }
+    }
+
+    btnBerangkat.addEventListener("click", () => kirimAbsen("BERANGKAT"));
+    btnPulang.addEventListener("click", () => kirimAbsen("PULANG"));
+    btnMulaiLembur.addEventListener("click", () => kirimAbsen("MULAI_LEMBUR"));
+    btnSelesaiLembur.addEventListener("click", () => kirimAbsen("SELESAI_LEMBUR"));
+
+    init();
+  </script>
+</body>
+</html>
